@@ -18,9 +18,8 @@ from .report import fmt, read_json, write_json, write_report
 from .task import split_score
 
 
-def candidates(protocol: Protocol, top_k: int) -> list[dict]:
-    """Top K distinct configurations across all Focus studies of the current focus version, best first."""
-    fv = load_focus_space(protocol)["focus_version"]
+def candidates(protocol: Protocol, top_k: int, fv: int) -> list[dict]:
+    """Top K distinct configurations across all Focus studies of focus version ``fv``, best first."""
     prefix, suffix = f"{protocol.project}_focus-f{fv}-", f"_p{protocol.version}"
     names = [n for n in optuna.get_all_study_names(protocol.storage) if n.startswith(prefix) and n.endswith(suffix)]
     if not names:
@@ -72,10 +71,12 @@ def _simpler(a: dict, b: dict, order: list[dict]) -> int | None:
 def run_confirm(config: str | Path | Protocol) -> dict:
     protocol, task, folds = context(config)
     co, n_folds = protocol["confirm"], protocol["folds"]["n_folds"]
-    state_path = protocol.run_dir / "confirm_state.json"
-    # Candidates are frozen at the first confirm run, so a later Focus run can't change what is being confirmed.
-    st = read_json(state_path) or {"candidates": candidates(protocol, co["top_k"]), "scores": {},
-                                   "extra_seeds_used": False}
+    fv = load_focus_space(protocol)["focus_version"]
+    state_path = protocol.run_dir / f"confirm_f{fv}_state.json"
+    # Candidates are frozen at the first confirm run of this focus version, so re-running Focus under the same
+    # version can't change what is being confirmed; a new focus version gets its own Confirm.
+    st = read_json(state_path) or {"focus_version": fv, "candidates": candidates(protocol, co["top_k"], fv),
+                                   "scores": {}, "extra_seeds_used": False}
     n = len(st["candidates"])
 
     def score_all(seeds: list[int]) -> None:
@@ -133,13 +134,15 @@ def run_confirm(config: str | Path | Protocol) -> dict:
             else:
                 chosen = a
                 decision.append(f"leader stable across all leave-one-seed-out subsets (candidate {a})")
-    data = {"candidates": st["candidates"], "seeds": seeds, "stats": stats, "decision": decision,
+    data = {"focus_version": fv, "candidates": st["candidates"], "seeds": seeds, "stats": stats, "decision": decision,
             "recommendation": recommendation, "chosen": chosen,
             "chosen_config": st["candidates"][chosen]["config"] if chosen is not None else None}
     if chosen is not None:
         write_json(protocol.run_dir / "chosen_config.json",
-                   {"config": st["candidates"][chosen]["config"], "protocol_version": protocol.version})
-    md = ["# Confirm", "", f"{n} distinct candidates from Focus (early-pruned trials excluded), re-run on seeds "
+                   {"config": st["candidates"][chosen]["config"], "protocol_version": protocol.version,
+                    "focus_version": fv})
+    md = ["# Confirm", "", f"Focus space version {fv}.", "",
+          f"{n} distinct candidates from Focus (early-pruned trials excluded), re-run on seeds "
           f"{seeds} (none used in Focus) x {n_folds} saved folds = {stats['n_pairs']} paired runs each.", "",
           "| rank | candidate | mean | std | wins vs others (pairs) | config |", "|---|---|---|---|---|---|"]
     for rank, i in enumerate(stats["order"], 1):
@@ -148,7 +151,7 @@ def run_confirm(config: str | Path | Protocol) -> dict:
     md += ["", "## Decision", ""] + [f"- {d}" for d in decision] + [""]
     md.append(f"**Chosen:** candidate {chosen}: {fmt(data['chosen_config'])}. Written to `chosen_config.json`."
               if chosen is not None else f"**Recommendation:** {recommendation}.")
-    write_report(protocol.run_dir, "confirm", data, md)
+    write_report(protocol.run_dir, f"confirm_f{fv}", data, md)
     log.info("confirm: %s", decision[-1])
     return data
 
@@ -164,16 +167,24 @@ def run_final_test(config: str | Path | Protocol, confirm_single_use: bool = Fal
     ledger = protocol.resolve(protocol["test"]["ledger"])
     entries = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()] \
         if ledger.exists() else []
-    prior = [e for e in entries if e["project"] == protocol.project and e["protocol_version"] == protocol.version]
+    prior = [e for e in entries if e["project"] == protocol.project and e["protocol_version"] == protocol.version
+             and e.get("status", "started") == "started"]
     if prior and not allow_repeat:
         raise PermissionError(f"the test set was already used for protocol v{protocol.version} on {prior[0]['date']}. "
                               "Pass --allow-repeat to evaluate again; the ledger will record it as a repeat use.")
+
+    def append(record: dict) -> None:
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        with ledger.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, default=str) + "\n")
+
+    base = {"project": protocol.project, "protocol_version": protocol.version, "protocol_hash": protocol.hash,
+            "config": chosen["config"], "repeat_use": bool(prior)}
+    # Recorded before the test data is touched: a crash during the evaluation still counts as a use.
+    append({"date": datetime.now(timezone.utc).isoformat(timespec="seconds"), "status": "started", **base})
     score, extras = split_score(task.final_evaluate(dict(chosen["config"]), protocol["test"]["seed"]))
-    record = {"date": datetime.now(timezone.utc).isoformat(timespec="seconds"), "project": protocol.project,
-              "protocol_version": protocol.version, "protocol_hash": protocol.hash, "config": chosen["config"],
-              "score": score, "metrics": extras, "repeat_use": bool(prior)}
-    ledger.parent.mkdir(parents=True, exist_ok=True)
-    with ledger.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, default=str) + "\n")
+    record = {"date": datetime.now(timezone.utc).isoformat(timespec="seconds"), "status": "completed", **base,
+              "score": score, "metrics": extras}
+    append(record)
     log.info("test score %s (recorded in %s)", score, ledger)
     return record

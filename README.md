@@ -85,7 +85,7 @@ unless marked optional; unknown fields are refused, so typos fail loudly.
 | `noise_floor` | `seeds` (at least two) |
 | `search_space` | `{name: spec}`, spec = `{type: float\|int, low, high, log?, bounds?, when?}` or `{type: categorical, choices, when?}`. `bounds` caps widening; `when: {parent: value}` makes a parameter conditional |
 | `explore` | `sampler` (`random`/`qmc`), `seed`, `trial_seeds`, `fidelity`, `variant_params` (optional), round size and cap, and every rule threshold |
-| `focus` | `sampler` (`tpe`/`auto`), `seed`, `trial_seeds`, `lambda_std`, pruner settings, round size and cap, `top_k`, `plateau_rounds`, edge and widening settings, `importance_spearman_min`, `terminator` |
+| `focus` | `sampler` (`tpe`/`auto`), `seed`, `trial_seeds`, `lambda_std`, pruner settings, round size and cap, `top_k`, `plateau_rounds`, `edge_band`, `edge_max_fraction` (the fraction of the top-k trials in the band that counts as an edge hit), `widen_factor`, `importance_spearman_min`, `terminator` |
 | `confirm` | `top_k`, `seeds` and `extra_seeds` (must not overlap Focus seeds), `tie_threshold`, `simplicity_order` |
 | `test` | `seed`, `ledger` |
 
@@ -99,9 +99,14 @@ recommendations for your project. No tuning value has a default in code.
 
 - **Protocol lock.** The protocol's hash is stored in the study database on first use. A changed protocol is
   refused unless `protocol_version` goes up; the version is part of every study name, so old results stay.
+  The lock lives in `<output_dir>/<project>.db`, so a protocol that also changes `output_dir` or `project`
+  starts a fresh database and is not checked against the old one.
 - **Saved folds.** Built once (group-aware, optionally stratified) and reused by every stage. A Task whose IDs
   changed is refused rather than re-split.
-- **One search space per study.** Every widening, dropped choice or narrowing starts a new study.
+- **One search space per study.** Every widening, dropped choice or narrowing starts a new study. When an
+  Explore round only drops choices, the earlier trials with surviving choices are copied into the new study
+  (marked `carried_from`): the numeric ranges are unchanged, so importances are still computed over trials
+  from one range per parameter. A widening starts from an empty study.
 - **Explore never uses TPE and never narrows a range.** It may widen a range whose edge is being hit and drop
   a choice that is clearly behind.
 - **The Focus space is locked too.** Explore writes `focus_space.yaml` for you to review. Its hash is stored
@@ -117,8 +122,11 @@ recommendations for your project. No tuning value has a default in code.
 
 Under `<output_dir>/`: one SQLite database (`<project>.db`, study names `{project}_{stage}_r{round}_p{version}`),
 and per protocol version a folder `p<version>/` with `<stage>_report.json`, `<stage>_summary.md`, state files,
-`focus_space.yaml`, `chosen_config.json` and HTML plots under `analysis/`. Browse studies with
-`optuna-dashboard sqlite:///<path to db>`.
+`focus_space.yaml`, `chosen_config.json` and HTML plots under `analysis/<stage>/` (one folder per Focus study).
+Focus and Confirm files carry the Focus space version (`focus_f<fv>_*`, `confirm_f<fv>_*`), and
+`chosen_config.json` records the `focus_version` it came from. Each test use writes two ledger lines: `status:
+started` before the test data is touched (so a crash still counts as a use), then `status: completed` with
+the score. Browse studies with `optuna-dashboard sqlite:///<path to db>`.
 
 Interactions between parameters are not judged automatically: open the contour plots.
 
@@ -126,8 +134,24 @@ Interactions between parameters are not judged automatically: open the contour p
 
 Checked on 2026-12-09 against Optuna 5.1.0, using the synthetic Task over sampler seeds 0–5:
 
-- Explore ranked the learning rate first and dropout not relevant on every seed; Focus landed within a
-  factor of 2 of the true optimum on every seed; one seed reached the Explore round cap instead of settling.
+- Explore ranked the learning rate first, dropout not relevant, and kept only the better choice on every
+  seed; all six settled before the 10-round cap (4 to 10 rounds; seed 1 used all 10). Focus landed within
+  a factor of 1.25 of the true optimum on every seed. On held-out seeds 6–11 the conclusions were the same,
+  but 2 of 6 reached the round cap (one on the choice rule, one on the importance-ranking rule, whose
+  Spearman threshold flips when near-zero importances swap places). With the learning-rate range set to
+  exclude the optimum, Explore widened it on 6 of 6 seeds within 3 rounds.
+- Plateau in Explore is judged against sampling, not only evaluation noise (`plateau_confidence`,
+  `plateau_bootstrap`): it holds unless the whole bootstrap interval of the top-quantile median's change is
+  above the noise floor. The plain "gain below the noise floor" rule almost never held under random
+  sampling, because new lucky draws keep moving that median by more than the (small) noise floor. The
+  bootstrap resamples the current pool and recomputes both medians from the same resample, so the overlap
+  between rounds is kept; after a widening the previous median is used as a fixed value.
+- Noise floor: the spread of the reference configuration's mean score across seeds, divided by the square
+  root of the number of seeds each trial averages over (`trial_seeds`). This is a deliberate departure from
+  the plain spread across seeds: a trial's score averages over its seeds, so its noise is smaller.
+- Choice comparison margin: `variant_drop_margin: 1.0` (behind by more than one noise floor, as the
+  original spec words it). The interval is set by sampling, so the margin barely matters; 2.0 left seed 1
+  at the round cap.
 - Edge rule: the handoff's starting values (outer 5% band, more than 10% of top trials) fired on a single
   trial whenever the top set had fewer than 10 trials. The examples use a 10% band and 25%: a range missing
   the optimum puts about half the top trials in the band.

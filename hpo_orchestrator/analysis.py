@@ -74,6 +74,36 @@ def median_goodness(trials: list, maximize: bool) -> float:
     return float(np.median([t.value if maximize else -t.value for t in trials]))
 
 
+def top_median_gain(trials: list, in_prev: list[bool], prev_median: float, quantile: float, maximize: bool,
+                    confidence: float, n_boot: int, seed: int) -> tuple[float, float, float]:
+    """Change of the top-quantile median goodness from the previous round's pool to the current one, with a
+    bootstrap interval at ``confidence``. Returns (gain, low, high).
+
+    With random sampling, which trials happened to land near the optimum moves this median far more than
+    evaluation noise does. Resampling the current pool and recomputing both medians from the same resample
+    keeps the overlap between the two pools. ``in_prev`` marks the current trials that formed the previous
+    pool; when none did (the ranges changed), ``prev_median`` is used as a fixed value.
+    """
+    paired = any(in_prev)
+
+    def gain(idx) -> float:
+        cur = [trials[i] for i in idx]
+        prev = [trials[i] for i in idx if in_prev[i]]
+        if paired and not prev:
+            return np.nan
+        before = median_goodness(top_trials(prev, quantile, maximize), maximize) if paired else prev_median
+        return median_goodness(top_trials(cur, quantile, maximize), maximize) - before
+
+    rng = np.random.default_rng(seed)
+    n = len(trials)
+    boots = np.array([gain(rng.integers(0, n, n)) for _ in range(n_boot)], dtype=float)
+    boots = boots[np.isfinite(boots)]
+    alpha = (1 - confidence) / 2
+    if not len(boots):
+        return gain(range(n)), -np.inf, np.inf
+    return gain(range(n)), float(np.quantile(boots, alpha)), float(np.quantile(boots, 1 - alpha))
+
+
 def spearman(a: dict[str, float], b: dict[str, float]) -> float:
     keys = sorted(set(a) & set(b) - {"_error"})
     if len(keys) < 2:
@@ -173,8 +203,9 @@ def variant_status(trials: list, space: dict, quantile: float, noise: float, dro
 
 
 def save_plots(study: optuna.Study, valid: list, direction: str, out_dir: Path, top_params: list[str],
-               top_quantile: float) -> list[str]:
-    """HTML plots via optuna.visualization. Plots use valid trials only, except intermediate values."""
+               top_quantile: float, intermediate: bool = True) -> list[str]:
+    """HTML plots via optuna.visualization. Plots use valid trials only, except intermediate values
+    (per-instance reports, which exist only where the pruner is used)."""
     from optuna import visualization as vis
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -185,8 +216,9 @@ def save_plots(study: optuna.Study, valid: list, direction: str, out_dir: Path, 
         "importance_global": lambda: vis.plot_param_importances(mem, evaluator=FanovaImportanceEvaluator(seed=0)),
         "slice": lambda: vis.plot_slice(mem),
         "optimization_history": lambda: vis.plot_optimization_history(mem),
-        "intermediate_values": lambda: vis.plot_intermediate_values(study),
     }
+    if intermediate:
+        jobs["intermediate_values"] = lambda: vis.plot_intermediate_values(study)
     for a, b in combinations(top_params[:3], 2):
         jobs[f"contour_{a}__{b}"] = lambda a=a, b=b: vis.plot_contour(mem, params=[a, b])
     written = []

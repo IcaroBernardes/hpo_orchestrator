@@ -13,11 +13,18 @@ from hpo_orchestrator.folds import assign_folds
 from hpo_orchestrator.objective import valid_trials
 
 
-def test_explore_ranks_lr_first_and_dropout_irrelevant(synthetic_run):
-    last = synthetic_run["explore"]["rounds"][-1]
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_explore_ranks_lr_first_and_dropout_irrelevant(tmp_path, seed):
+    # Over several sampler/fold seeds, not one that happens to pass. Settling before the round cap is a
+    # calibration property (README "Calibration"), not asserted here.
+    path = write_protocol(tmp_path, "synthetic_protocol.yaml", {"explore.seed": seed, "folds.seed": seed})
+    hpo.run_noise_floor(path)
+    report = hpo.run_explore(path)
+    last = report["rounds"][-1]
     assert last["ranked"][0] == "lr"
     assert "dropout" not in last["relevant"]
-    assert "dropout" in synthetic_run["explore"]["proposal"]["fixed"]
+    assert "dropout" in report["proposal"]["fixed"]
+    assert report["proposal"]["variants"] == {"variant": ["A"]}
 
 
 def test_rounds_never_repeat_configurations(synthetic_run):
@@ -129,13 +136,43 @@ def test_protocol_rejects_unquoted_yaml_exponent(tmp_path):
 
 
 def test_explore_widens_range_that_excludes_optimum(tmp_path):
-    path = write_protocol(tmp_path, "synthetic_protocol.yaml", {
-        "search_space.lr": {"type": "float", "low": 1.0e-2, "high": 1.0, "log": True, "bounds": [1.0e-8, 10.0]},
-        "reference_config.lr": 0.1, "explore.max_rounds": 3})
+    widened = {}
+    for seed in (0, 1, 2):
+        path = write_protocol(tmp_path / f"s{seed}", "synthetic_protocol.yaml", {
+            "search_space.lr": {"type": "float", "low": 1.0e-2, "high": 1.0, "log": True, "bounds": [1.0e-8, 10.0]},
+            "reference_config.lr": 0.1, "explore.max_rounds": 3, "explore.seed": seed, "folds.seed": seed})
+        hpo.run_noise_floor(path)
+        changes = [c for r in hpo.run_explore(path)["rounds"] for c in r["changes"]]
+        widened[seed] = any(c.startswith("widen lr low") for c in changes)
+    assert sum(widened.values()) >= 2, widened  # most seeds within 3 rounds; 6 of 6 in the README sweep
+
+
+def test_explore_carries_trials_over_when_only_a_choice_is_dropped(tmp_path):
+    path = write_protocol(tmp_path, "synthetic_protocol.yaml", {"explore.max_rounds": 4})
     hpo.run_noise_floor(path)
     report = hpo.run_explore(path)
-    changes = [c for r in report["rounds"] for c in r["changes"]]
-    assert any(c.startswith("widen lr low") for c in changes), changes
+    protocol = hpo.load_protocol(path)
+    drops = [r for r in report["rounds"] if any(c.startswith("drop variant") for c in r["changes"])]
+    assert drops, "seed 0 drops B within 4 rounds in the calibration sweep"
+    nxt = report["rounds"][drops[0]["round"] + 1]
+    trials = optuna.load_study(study_name=nxt["study"], storage=protocol.storage).trials
+    carried = [t for t in trials if "carried_from" in t.user_attrs]
+    assert carried and len(carried) == nxt["n_carried"]
+    assert all(t.params["variant"] == "A" for t in trials)
+    assert len(trials) == nxt["n_carried"] + protocol["explore"]["trials_per_round"]
+
+
+def test_plateau_interval_is_paired_and_falls_back_to_fixed_value():
+    from hpo_orchestrator.analysis import top_median_gain
+
+    dist = {"x": optuna.distributions.FloatDistribution(0, 1)}
+    trials = [optuna.trial.create_trial(params={"x": 0.5}, distributions=dist, value=v)
+              for v in [5.0, 4.0, 3.0, 2.0, 1.0, 0.5]]
+    # minimize: the two newer trials move the top-half median goodness from -2.5 (first four) to -1 (all six)
+    gain, lo, hi = top_median_gain(trials, [True] * 4 + [False] * 2, 0.0, 0.5, False, 0.9, 200, 0)
+    assert gain == pytest.approx(1.5) and lo <= gain <= hi
+    gain, lo, hi = top_median_gain(trials, [False] * 6, -10.0, 0.5, False, 0.9, 200, 0)
+    assert gain == pytest.approx(-1.0 + 10.0)
 
 
 def test_focus_recommends_explore_when_best_is_at_explore_bound(tmp_path):
@@ -163,6 +200,78 @@ def test_sklearn_example_runs_explore_unchanged(tmp_path):
     for i, f in folds.items():
         if i >= 10_000:
             assert folds[i - 10_000] == f  # each duplicate shares its original's fold
+
+
+def test_test_use_is_recorded_even_if_evaluation_crashes(tmp_path, monkeypatch):
+    from examples.synthetic_task import SyntheticTask
+
+    path = write_protocol(tmp_path, "synthetic_protocol.yaml")
+    protocol = hpo.load_protocol(path)
+    (protocol.run_dir / "chosen_config.json").write_text(json.dumps(
+        {"config": {"lr": 1e-3, "weight_decay": 1e-4, "dropout": 0.1, "variant": "A"}}), encoding="utf-8")
+
+    def crash(self, params, seed):
+        raise RuntimeError("crashed after reading the test data")
+
+    monkeypatch.setattr(SyntheticTask, "final_evaluate", crash)
+    with pytest.raises(RuntimeError, match="crashed"):
+        hpo.run_final_test(path, confirm_single_use=True)
+    with pytest.raises(PermissionError):
+        hpo.run_final_test(path, confirm_single_use=True)
+
+
+def test_explore_writes_report_after_crash_during_final_step(tmp_path, monkeypatch):
+    from hpo_orchestrator import explore
+
+    path = write_protocol(tmp_path, "synthetic_protocol.yaml", {"explore.max_rounds": 2})
+    hpo.run_noise_floor(path)
+    real = explore.an.save_plots
+
+    def fail_once(*a, **k):
+        monkeypatch.setattr(explore.an, "save_plots", real)
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(explore.an, "save_plots", fail_once)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        hpo.run_explore(path)
+    report = hpo.run_explore(path)
+    assert report["stop_reason"].startswith("budget cap")
+    assert (hpo.load_protocol(path).run_dir / "explore_summary.md").exists()
+
+
+def test_relevant_categorical_is_tuned_when_variants_are_declared(tmp_path):
+    from hpo_orchestrator.explore import _exit_proposal
+
+    protocol = hpo.load_protocol(write_protocol(tmp_path, "synthetic_protocol.yaml"), lock=False)
+    space = {"c": {"type": "categorical", "choices": ["m", "n"]},
+             "variant": {"type": "categorical", "choices": ["A", "B"]}}
+    dist = {"c": optuna.distributions.CategoricalDistribution(["m", "n"]),
+            "variant": optuna.distributions.CategoricalDistribution(["A", "B"])}
+    trials = [optuna.trial.create_trial(params={"c": c, "variant": v}, distributions=dist,
+                                        value=(0.0 if c == "m" else 1.0) + i * 0.01)
+              for i, (c, v) in enumerate([("m", "A"), ("n", "A"), ("m", "B"), ("n", "B")] * 3)]
+    ev = {"relevant": ["c"], "variant_status": {}, "importance": {"top": {"c": 0.6, "variant": 0.0}}}
+    proposal = _exit_proposal(protocol, trials, space, ev)
+    assert proposal["tuned"]["c"]["choices"] == ["m", "n"]
+    assert "c" not in proposal["fixed"]
+
+
+def test_queued_configurations_do_not_shrink_a_round():
+    from hpo_orchestrator.objective import run_round
+
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+    study.enqueue_trial({"x": 0.1})
+    study.enqueue_trial({"x": 0.2})
+    run_round(study, lambda t: t.suggest_float("x", 0, 1), target=5)
+    assert len(study.trials) == 7
+
+
+def test_file_names_from_choice_values_are_safe():
+    from hpo_orchestrator.focus import file_safe
+
+    assert file_safe("focus-f1-variant=A") == "focus-f1-variant=A"
+    unsafe = file_safe("focus-f1-arch=conv:3x3")
+    assert ":" not in unsafe and unsafe != file_safe("focus-f1-arch=conv/3x3")
 
 
 def test_package_source_has_no_domain_words():

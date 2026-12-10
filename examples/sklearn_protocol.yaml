@@ -39,9 +39,11 @@ explore:
   widen_factor: 0.5
   relevance_min: 0.1
   focus_margin: 0.25
-  variant_drop_margin: 2.0
+  variant_drop_margin: 1.0
   variant_confidence: 0.9
   variant_bootstrap: 200
+  plateau_confidence: 0.9
+  plateau_bootstrap: 200
   importance_seeds: 2
   bootstrap: 4
 
@@ -56,7 +58,8 @@ focus:
   max_rounds: 4
   top_k: 5
   plateau_rounds: 1
-  edge_band: 0.05
+  edge_band: 0.1
+  edge_max_fraction: 0.4
   widen_factor: 0.5
   importance_spearman_min: 0.0
   terminator: false

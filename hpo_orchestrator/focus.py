@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import zlib
 from itertools import product
 from pathlib import Path
 
@@ -10,10 +12,10 @@ import yaml
 
 from . import analysis as an
 from .common import context, log, noise_floor
-from .objective import ValidBestWilcoxonPruner, make_objective, valid_trials
+from .objective import ValidBestWilcoxonPruner, make_objective, run_round, valid_trials
 from .protocol import Protocol, content_hash, lock_hash
 from .report import fmt, read_json, rule, rules_table, write_json, write_report
-from .space import NUMERIC, position, validate_space, widen
+from .space import validate_space, widen
 
 FOCUS_KEYS = {"focus_version", "tuned", "fixed", "variants", "explore_ranges", "explore_importance"}
 
@@ -40,6 +42,12 @@ def label(combo: dict) -> str:
     return "-".join(f"{k}={v}" for k, v in combo.items()) or "all"
 
 
+def file_safe(name: str) -> str:
+    """``name`` usable as a file name on any OS; a short hash keeps altered names distinct."""
+    safe = re.sub(r"[^A-Za-z0-9._=-]", "_", name)
+    return safe if safe == name else f"{safe}_{zlib.crc32(name.encode()):08x}"
+
+
 def _sampler(fo: dict, seed: int) -> optuna.samplers.BaseSampler:
     if fo["sampler"] == "auto":
         import optunahub  # optional extra: pip install "hpo-orchestrator[auto]"
@@ -63,7 +71,7 @@ def _terminator_signal(study: optuna.Study) -> tuple[bool, str]:
 def _run_variant(protocol: Protocol, task, folds, fs: dict, combo: dict, noise: float) -> dict:
     fo, maximize = protocol["focus"], protocol.maximize
     stage = f"focus-f{fs['focus_version']}-{label(combo)}"
-    state_path = protocol.run_dir / f"{stage}_state.json"
+    state_path = protocol.run_dir / f"{file_safe(stage)}_state.json"
     st = read_json(state_path) or {"space": fs["tuned"], "segment_start": 0, "rounds": [], "done": False,
                                    "stop_reason": None, "recommendation": None}
     fixed = {**fs["fixed"], **combo}
@@ -73,17 +81,17 @@ def _run_variant(protocol: Protocol, task, folds, fs: dict, combo: dict, noise: 
         r, seg, space = len(st["rounds"]), st["segment_start"], st["space"]
         name = protocol.study_name(stage, seg)
         study = optuna.create_study(study_name=name, storage=protocol.storage, direction=protocol["direction"],
-                                    sampler=_sampler(fo, fo["seed"] + r), pruner=pruner,  # new seed per round
-                                    load_if_exists=True)
+                                    pruner=pruner, load_if_exists=True)
+        # A fresh seed per rebuild (round or resume), so a restarted stream never redraws earlier configurations.
+        study.sampler = _sampler(fo, fo["seed"] * 1_000_003 + len(study.trials))
         if seg > 0 and not study.trials:  # new space: seed it with the best earlier configurations
             prev = valid_trials(optuna.load_study(study_name=protocol.study_name(stage, st["rounds"][-1]["segment"]),
                                                   storage=protocol.storage).get_trials(deepcopy=False))
             for t in an.top_trials(prev, 1.0, maximize)[: fo["top_k"]]:
                 study.enqueue_trial({p: t.params[p] for p in space if p in t.params}, skip_if_exists=True)
-        missing = (r - seg + 1) * fo["trials_per_round"] - len(study.trials)
-        if missing > 0:
-            study.optimize(make_objective(task, folds, protocol["folds"]["n_folds"], space, fixed, fo["trial_seeds"],
-                                          {}, fo["lambda_std"], maximize, fo["use_pruner"]), n_trials=missing)
+        run_round(study, make_objective(task, folds, protocol["folds"]["n_folds"], space, fixed, fo["trial_seeds"],
+                                        {}, fo["lambda_std"], maximize, fo["use_pruner"]),
+                  (r - seg + 1) * fo["trials_per_round"])
         all_trials = study.get_trials(deepcopy=False)
         trials = valid_trials(all_trials)
         if not trials:
@@ -104,19 +112,20 @@ def _run_variant(protocol: Protocol, task, folds, fs: dict, combo: dict, noise: 
             rules["terminator"] = rule(fired, fired, "OptunaHub terminator", note)
 
         best = top[0]
+        # Edge rule over the top-k trials, not one trial: a single noisy best value must not widen a range
+        # or send the user back to Explore.
+        fracs = an.edge_fractions(top, space, list(space), fo["edge_band"])
         edge_hits, far = [], []
-        for p, spec in space.items():
-            if spec["type"] not in NUMERIC or p not in best.params:
-                continue
-            pos = position(spec, best.params[p])
-            side = "low" if pos <= fo["edge_band"] else "high" if pos >= 1 - fo["edge_band"] else None
-            if side is None:
-                continue
-            bound = fs["explore_ranges"][p][side]
-            at_bound = spec[side] <= bound if side == "low" else spec[side] >= bound
-            (far if at_bound else edge_hits).append([p, side])
-        rules["best_inside_range"] = rule(not edge_hits and not far, {"near_edge": edge_hits, "at_explore_bound": far},
-                                          fo["edge_band"])
+        for p, f in fracs.items():
+            for side in ("low", "high"):
+                if f[side] <= fo["edge_max_fraction"]:
+                    continue
+                bound = fs["explore_ranges"][p][side]
+                at_bound = space[p][side] <= bound if side == "low" else space[p][side] >= bound
+                (far if at_bound else edge_hits).append([p, side])
+        rules["top_inside_range"] = rule(not edge_hits and not far,
+                                         {"fractions": fracs, "near_edge": edge_hits, "at_explore_bound": far},
+                                         {"band": fo["edge_band"], "max_fraction": fo["edge_max_fraction"]})
 
         contradiction = None
         if len(space) >= 3:
@@ -158,6 +167,11 @@ def _run_variant(protocol: Protocol, task, folds, fs: dict, combo: dict, noise: 
         log.info("%s round %d: %s %s", stage, r, {k: v["holds"] for k, v in rules.items()}, ev["changes"])
         st["rounds"].append(ev)
         write_json(state_path, st)
+    if not (protocol.run_dir / "analysis" / file_safe(stage)).exists():
+        last = optuna.load_study(study_name=protocol.study_name(stage, st["segment_start"]), storage=protocol.storage)
+        an.save_plots(last, valid_trials(last.get_trials(deepcopy=False)), protocol["direction"],
+                      protocol.run_dir / "analysis" / file_safe(stage), list(st["space"]),
+                      protocol["explore"]["top_quantile"])
     st["stage"] = stage
     st["combo"] = combo
     return st

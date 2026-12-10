@@ -12,25 +12,28 @@ import yaml
 
 from . import analysis as an
 from .common import context, log, noise_floor
-from .objective import make_objective, valid_trials
+from .objective import make_objective, run_round, valid_trials
 from .protocol import Protocol
 from .report import fmt, read_json, rule, rules_table, write_json, write_report
 from .space import NUMERIC, is_active, narrow, widen
 
 
-def _sampler(ex: dict, segment: int, round_: int) -> optuna.samplers.BaseSampler:
-    # A sampler is rebuilt every round. QMC continues its sequence from the study's trial count, so it keeps
-    # one seed per study. RandomSampler restarts its stream, so the same seed would repeat last round's
-    # configurations: it gets a new seed every round (checked on Optuna 5.1).
+def _sampler(ex: dict, segment: int, n_existing: int) -> optuna.samplers.BaseSampler:
+    # A sampler is rebuilt every round and on every resume. QMC continues its sequence from the study's trial
+    # count, so it keeps one seed per study. RandomSampler restarts its stream, so a repeated seed would redraw
+    # earlier configurations: its seed is derived from (seed, segment, trials already stored), so neither a
+    # resume nor a new study holding carried-over trials replays an earlier stream (checked on Optuna 5.1).
     if ex["sampler"] == "qmc":
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", optuna.exceptions.ExperimentalWarning)
             return optuna.samplers.QMCSampler(seed=ex["seed"] + segment, scramble=True,
                                               warn_independent_sampling=False)
-    return optuna.samplers.RandomSampler(seed=ex["seed"] + round_)
+    seed = np.random.SeedSequence([ex["seed"], segment, n_existing]).generate_state(1)[0]
+    return optuna.samplers.RandomSampler(seed=int(seed))
 
 
-def _evaluate_round(protocol: Protocol, trials: list, space: dict, prev: dict | None, noise: float) -> dict:
+def _evaluate_round(protocol: Protocol, trials: list, space: dict, prev: dict | None, noise: float,
+                    study: str) -> dict:
     ex, maximize = protocol["explore"], protocol.maximize
     imps = an.importances(trials, protocol["direction"], ex["top_quantile"], ex["seed"])
     top_imp = imps["top"]
@@ -82,8 +85,15 @@ def _evaluate_round(protocol: Protocol, trials: list, space: dict, prev: dict | 
     if prev is None:
         rules["plateau"] = rule(False, None, noise, "needs a previous round")
     else:
-        gain = med - prev["plateau_median"]
-        rules["plateau"] = rule(gain <= noise, gain, noise, "improvement of the top-quantile median (higher is better)")
+        # The previous round's pool inside this study: its own trials, or the ones carried over into it.
+        in_prev = [t.number <= prev["last_trial"] if prev["study"] == study else "carried_from" in t.user_attrs
+                   for t in trials]
+        gain, lo, hi = an.top_median_gain(trials, in_prev, prev["plateau_median"], ex["plateau_quantile"],
+                                          maximize, ex["plateau_confidence"], ex["plateau_bootstrap"], ex["seed"])
+        rules["plateau"] = rule(lo <= noise, {"gain": gain, "interval": [lo, hi]},
+                                {"noise_floor": noise, "interval": ex["plateau_confidence"]},
+                                "improvement of the top-quantile median (higher is better); holds unless the "
+                                "whole bootstrap interval is above the noise floor")
 
     return {"importance": imps, "ranked": order, "relevant": relevant, "iqr": iqr, "plateau_median": med,
             "variant_status": status, "rules": rules, "all_hold": all(r["holds"] for r in rules.values()),
@@ -109,6 +119,28 @@ def _changes(space: dict, ev: dict, ex: dict) -> tuple[dict, list[str]]:
     return new, log_lines
 
 
+def _carry_over(protocol: Protocol, trials: list, src: str, dst: str, space: dict) -> int:
+    """Copy ``trials`` whose choices all survive in ``space`` into study ``dst``; return how many qualify.
+
+    Only for a change that dropped choices: numeric ranges are identical, so the pool still comes from one
+    range per parameter. Already-copied trials (``carried_from``) are skipped, so a rerun adds no duplicates.
+    """
+    study = optuna.create_study(study_name=dst, storage=protocol.storage, direction=protocol["direction"],
+                                load_if_exists=True)
+    done = {t.user_attrs.get("carried_from") for t in study.get_trials(deepcopy=False)}
+    keep = [t for t in trials if all(space[p]["type"] != "categorical" or v in space[p]["choices"]
+                                     for p, v in t.params.items())]
+    for t in keep:
+        key = f"{src}#{t.number}"
+        if key in done:
+            continue
+        dists = {p: optuna.distributions.CategoricalDistribution(space[p]["choices"])
+                 if space[p]["type"] == "categorical" else d for p, d in t.distributions.items()}
+        study.add_trial(optuna.trial.create_trial(params=t.params, distributions=dists, value=t.value,
+                                                  user_attrs={**t.user_attrs, "carried_from": key}))
+    return len(keep)
+
+
 def _exit_proposal(protocol: Protocol, trials: list, space: dict, ev: dict) -> dict:
     """Relevant parameters with narrowed ranges, fixed values for the rest, surviving variants."""
     ex, maximize = protocol["explore"], protocol.maximize
@@ -124,8 +156,9 @@ def _exit_proposal(protocol: Protocol, trials: list, space: dict, ev: dict) -> d
             variants[p] = surviving.get(p, spec["choices"])
         elif p in relevant and spec["type"] in NUMERIC and vals:
             tuned[p] = narrow(spec, vals, ex["focus_margin"], spec)
-        elif p in relevant and spec["type"] == "categorical" and len(surviving.get(p, [])) > 1:
-            tuned[p] = {**spec, "choices": surviving[p]}
+        elif p in relevant and spec["type"] == "categorical" and len(surviving.get(p, spec["choices"])) > 1:
+            # Choices are only judged (and dropped) for variant parameters; others keep all current choices.
+            tuned[p] = {**spec, "choices": surviving.get(p, spec["choices"])}
         elif vals:
             if spec["type"] == "categorical":
                 fixed[p] = Counter(vals).most_common(1)[0][0]
@@ -153,23 +186,31 @@ def run_explore(config: str | Path | Protocol) -> dict:
     st = read_json(state_path) or {"space": protocol["search_space"], "segment_start": 0, "rounds": [],
                                    "streak": 0, "done": False}
     if st["done"]:
-        log.info("explore already finished: %s", st["stop_reason"])
-        return read_json(protocol.run_dir / "explore_report.json")
+        report = read_json(protocol.run_dir / "explore_report.json")
+        if report is not None:
+            log.info("explore already finished: %s", st["stop_reason"])
+            return report
+        # The rounds finished but the final report was not written (crash during it): write it now.
+        study = optuna.load_study(study_name=protocol.study_name("explore", st["segment_start"]),
+                                  storage=protocol.storage)
+        return _finish(protocol, st, study, valid_trials(study.get_trials(deepcopy=False)), st["space"],
+                       st["rounds"][-1])
     while True:
         r, seg, space = len(st["rounds"]), st["segment_start"], st["space"]
         name = protocol.study_name("explore", seg)
         study = optuna.create_study(study_name=name, storage=protocol.storage, direction=protocol["direction"],
-                                    sampler=_sampler(ex, seg, r), load_if_exists=True)
-        missing = (r - seg + 1) * ex["trials_per_round"] - len(study.trials)
+                                    load_if_exists=True)
+        study.sampler = _sampler(ex, seg, len(study.trials))
         objective = make_objective(task, folds, protocol["folds"]["n_folds"], space, {}, ex["trial_seeds"],
                                    ex["fidelity"], 0.0, protocol.maximize, prune=False)
-        if missing > 0:
-            study.optimize(objective, n_trials=missing)
+        carried = sum("carried_from" in t.user_attrs for t in study.get_trials(deepcopy=False))
+        run_round(study, objective, carried + (r - seg + 1) * ex["trials_per_round"])
         trials = valid_trials(study.get_trials(deepcopy=False))
         if len(trials) < 2:
             raise RuntimeError(f"{name}: fewer than two valid trials (the rest failed); check the Task")
-        ev =_evaluate_round(protocol, trials, space, st["rounds"][-1] if st["rounds"] else None, noise)
-        ev.update(round=r, study=name, n_valid_trials=len(trials), changes=[])
+        ev = _evaluate_round(protocol, trials, space, st["rounds"][-1] if st["rounds"] else None, noise, name)
+        ev.update(round=r, study=name, n_valid_trials=len(trials), last_trial=max(t.number for t in trials),
+                  n_carried=carried, changes=[])
         st["streak"] = st["streak"] + 1 if ev["all_hold"] else 0
         log.info("explore round %d: %s", r, {k: v["holds"] for k, v in ev["rules"].items()})
         if st["streak"] >= 2:
@@ -179,6 +220,11 @@ def run_explore(config: str | Path | Protocol) -> dict:
         else:
             new_space, changes = _changes(space, ev, ex)
             if changes:
+                if all(new_space[p] == space[p] for p in space if space[p]["type"] in NUMERIC):
+                    # Only choices were dropped: ranges are unchanged, so the trials with surviving choices
+                    # stay in the pool (done before the state is saved; the copy is idempotent on a rerun).
+                    n = _carry_over(protocol, trials, name, protocol.study_name("explore", r + 1), new_space)
+                    changes.append(f"carry over {n} trials with surviving choices into the next study")
                 ev["changes"] = changes
                 st.update(space=new_space, segment_start=r + 1, streak=0)
         st["rounds"].append(ev)
@@ -197,7 +243,7 @@ def _finish(protocol: Protocol, st: dict, study: optuna.Study, trials: list, spa
               "# Once focus has run, any edit needs a higher focus_version.\n")
     fs_path.write_text(header + yaml.safe_dump(proposal, sort_keys=False), encoding="utf-8")
     plots = an.save_plots(study, trials, protocol["direction"], protocol.run_dir / "analysis" / "explore",
-                          ev["ranked"], ex["top_quantile"])
+                          ev["ranked"], ex["top_quantile"], intermediate=False)
     data = {"stop_reason": st["stop_reason"], "rounds": st["rounds"], "final_space": space,
             "importance_stability": stability, "proposal": proposal, "plots": plots,
             "interactions": an.INTERACTION_NOTE}
