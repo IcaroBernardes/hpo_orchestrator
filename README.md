@@ -31,7 +31,7 @@ Optional extras, added in brackets (for example `"hpo-orchestrator[terminator] @
 
 - `auto`: AutoSampler for Focus (pulls in torch);
 - `terminator`: OptunaHub terminator as an extra stop signal in Focus;
-- `dev`: tests and the scikit-learn example.
+- `dev`: pytest, to run the tests.
 
 ## Use
 

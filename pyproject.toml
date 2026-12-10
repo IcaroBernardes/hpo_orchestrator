@@ -8,12 +8,12 @@ version = "0.1.0"
 description = "Three-stage, pre-registered hyperparameter tuning on Optuna for any project that implements a Task"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["optuna>=4.0,<6", "numpy", "scipy", "pyyaml", "plotly"]
+dependencies = ["optuna>=4.0,<6", "numpy", "scipy", "pyyaml", "plotly", "scikit-learn"]  # sklearn: fANOVA importances
 
 [project.optional-dependencies]
 auto = ["optunahub", "cmaes", "torch"]
 terminator = ["optunahub"]
-dev = ["pytest", "scikit-learn"]
+dev = ["pytest"]
 
 [project.scripts]
 hpo-orchestrator = "hpo_orchestrator.__main__:main"
