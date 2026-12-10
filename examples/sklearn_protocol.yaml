@@ -1,0 +1,75 @@
+# Protocol for the scikit-learn example (a score to maximize). Paths are relative to this file.
+project: diabetes_hgb
+protocol_version: 1
+task: examples.sklearn_task:DiabetesTask
+task_kwargs: {n_duplicates: 30, full_max_iter: 100}
+direction: maximize
+output_dir: runs/diabetes_hgb
+
+folds:
+  path: runs/diabetes_hgb/folds.json
+  n_folds: 5
+  seed: 0
+
+reference_config: {learning_rate: 0.05, max_leaf_nodes: 15, min_samples_leaf: 20, l2_regularization: 1.0e-2}
+
+noise_floor:
+  seeds: [0, 1, 2]
+
+search_space:
+  learning_rate: {type: float, low: 1.0e-3, high: 0.5, log: true, bounds: [1.0e-5, 1.0]}
+  max_leaf_nodes: {type: int, low: 4, high: 64, log: true, bounds: [2, 256]}
+  min_samples_leaf: {type: int, low: 5, high: 80, bounds: [1, 200]}
+  l2_regularization: {type: float, low: 1.0e-4, high: 10.0, log: true}
+
+explore:
+  sampler: qmc
+  seed: 0
+  trial_seeds: [0]
+  fidelity: {max_iter: 50}
+  trials_per_round: 12
+  max_rounds: 3
+  top_quantile: 0.2
+  plateau_quantile: 0.1
+  top_k: 2
+  spearman_min: 0.9
+  edge_band: 0.1
+  edge_max_fraction: 0.25
+  region_shift_max: 0.1
+  widen_factor: 0.5
+  relevance_min: 0.1
+  focus_margin: 0.25
+  variant_drop_margin: 2.0
+  variant_confidence: 0.9
+  variant_bootstrap: 200
+  importance_seeds: 2
+  bootstrap: 4
+
+focus:
+  sampler: tpe
+  seed: 0
+  trial_seeds: [0]
+  lambda_std: 0.5
+  use_pruner: true
+  pruner_p_threshold: 0.1
+  trials_per_round: 15
+  max_rounds: 4
+  top_k: 5
+  plateau_rounds: 1
+  edge_band: 0.05
+  widen_factor: 0.5
+  importance_spearman_min: 0.0
+  terminator: false
+
+confirm:
+  top_k: 3
+  seeds: [100, 101, 102]
+  extra_seeds: [103, 104, 105]
+  tie_threshold: 1.0
+  simplicity_order:
+    - {param: max_leaf_nodes, simpler: lower}
+    - {param: learning_rate, simpler: lower}
+
+test:
+  seed: 0
+  ledger: runs/diabetes_hgb/test_ledger.jsonl

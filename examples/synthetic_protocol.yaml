@@ -1,0 +1,81 @@
+# Protocol for the synthetic Task. Written before the first run; any change needs a higher protocol_version.
+# Paths are relative to this file. In YAML write 1.0e-3, not 1e-3 (PyYAML reads the latter as text).
+project: synthetic
+protocol_version: 1
+task: examples.synthetic_task:SyntheticTask
+task_kwargs: {}
+direction: minimize
+output_dir: runs/synthetic
+
+folds:
+  path: runs/synthetic/folds.json
+  n_folds: 5
+  seed: 0
+
+reference_config: {lr: 1.0e-2, weight_decay: 1.0e-4, dropout: 0.1, variant: A}
+
+noise_floor:
+  seeds: [0, 1, 2, 3, 4]
+
+search_space:
+  lr: {type: float, low: 1.0e-6, high: 1.0, log: true}
+  weight_decay: {type: float, low: 1.0e-7, high: 1.0e-1, log: true}
+  dropout: {type: float, low: 0.0, high: 0.5, bounds: [0.0, 0.9]}
+  variant: {type: categorical, choices: [A, B]}
+
+explore:
+  sampler: random
+  seed: 0
+  trial_seeds: [0]
+  fidelity: {}
+  variant_params: [variant]
+  trials_per_round: 20
+  max_rounds: 10
+  top_quantile: 0.2
+  plateau_quantile: 0.1
+  top_k: 3
+  spearman_min: 0.9
+  # Calibrated on the synthetic tests: a range missing the optimum puts ~band/top_quantile = 50% of top
+  # trials in the band; a parameter with random top values exceeds 25% only a few % of rounds.
+  # The handoff's 5% / 10% fired on a single trial whenever the top set had under 10 trials.
+  edge_band: 0.1
+  edge_max_fraction: 0.25
+  region_shift_max: 0.1
+  widen_factor: 0.5
+  relevance_min: 0.1
+  focus_margin: 0.25
+  variant_drop_margin: 2.0
+  variant_confidence: 0.9
+  variant_bootstrap: 200
+  importance_seeds: 3
+  bootstrap: 10
+
+focus:
+  sampler: tpe
+  seed: 0
+  trial_seeds: [0]
+  lambda_std: 0.5
+  use_pruner: true
+  pruner_p_threshold: 0.1
+  trials_per_round: 20
+  max_rounds: 10
+  top_k: 5
+  plateau_rounds: 1
+  edge_band: 0.05
+  widen_factor: 0.5
+  importance_spearman_min: 0.0
+  terminator: false
+
+confirm:
+  top_k: 3
+  seeds: [100, 101, 102, 103, 104]
+  extra_seeds: [105, 106, 107, 108, 109]
+  tie_threshold: 1.0
+  simplicity_order:
+    - {param: variant, order: [A, B]}
+    - {param: dropout, simpler: lower}
+    - {param: weight_decay, simpler: higher}
+
+test:
+  seed: 0
+  ledger: runs/synthetic/test_ledger.jsonl
