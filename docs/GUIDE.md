@@ -139,3 +139,11 @@ README install line, commit, then tag and push:
 git tag -a vX.Y.Z -m "hpo-orchestrator X.Y.Z"
 git push origin vX.Y.Z
 ```
+
+Then publish a GitHub release for the tag. Publishing it runs `.github/workflows/publish.yml`, which builds the
+package and uploads it to PyPI through trusted publishing (no token). Running that workflow by hand from the
+Actions tab uploads to TestPyPI instead, for a trial; TestPyPI also refuses a version it already has.
+
+One-time setup on each of pypi.org and test.pypi.org: under "Publishing", add a pending publisher with
+owner `IcaroBernardes`, repository `hpo_orchestrator`, workflow `publish.yml`, and environment `pypi`
+(PyPI) or `testpypi` (TestPyPI).

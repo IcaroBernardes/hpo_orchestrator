@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]  # 77: SPDX `license` string and `license-files`
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,23 @@ version = "0.1.0"
 description = "Three-stage, pre-registered hyperparameter tuning on Optuna for any project that implements a Task"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ícaro Bernardes" }]
+keywords = ["hyperparameter optimization", "optuna", "machine learning", "reproducibility"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = ["optuna>=4.0,<6", "numpy", "scipy", "pyyaml", "plotly", "scikit-learn"]  # sklearn: fANOVA importances
+
+[project.urls]
+Homepage = "https://github.com/IcaroBernardes/hpo_orchestrator"
+Documentation = "https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/docs/GUIDE.md"
+Changelog = "https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/NEWS.md"
+Issues = "https://github.com/IcaroBernardes/hpo_orchestrator/issues"
 
 [project.optional-dependencies]
 auto = ["optunahub", "cmaes", "torch"]

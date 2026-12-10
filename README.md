@@ -27,7 +27,7 @@ Python 3.10 or newer.
 pip install "git+https://github.com/IcaroBernardes/hpo_orchestrator.git@v0.1.0"
 ```
 
-Drop `@v0.1.0` to get the latest development version. What changed in each release is in [NEWS.md](NEWS.md).
+Drop `@v0.1.0` to get the latest development version. What changed in each release is in [NEWS.md](https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/NEWS.md).
 
 Optional extras, added in brackets (for example `"hpo-orchestrator[terminator] @ git+https://github.com/IcaroBernardes/hpo_orchestrator.git"`):
 
@@ -37,8 +37,11 @@ Optional extras, added in brackets (for example `"hpo-orchestrator[terminator] @
 
 ## Use
 
-1. Write your `Task` class. Start from `examples/template_task.py`.
-2. Write your protocol file. Copy `examples/synthetic_protocol.yaml` and change it.
+1. Write your `Task` class. Start from
+   [`examples/template_task.py`](https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/examples/template_task.py).
+2. Write your protocol file. Copy
+   [`examples/synthetic_protocol.yaml`](https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/examples/synthetic_protocol.yaml)
+   and change it.
 3. Run the stages in order, from Python:
 
 ```python
@@ -65,5 +68,5 @@ hpo-orchestrator test        --config tuning/protocol.yaml --confirm-single-use 
 You can re-run any command after a crash. It resumes from what was saved and does not re-run a finished
 stage.
 
-The [guide](docs/GUIDE.md) covers the rest: the full `Task` contract, every protocol field, the rules the
+The [guide](https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/docs/GUIDE.md) covers the rest: the full `Task` contract, every protocol field, the rules the
 tool enforces, the files it writes, how the example values were calibrated, and how to set up development.
