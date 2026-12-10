@@ -10,6 +10,8 @@ Python use (each call is one stage; the CLI wraps the same functions)::
     hpo.run_final_test("protocol.yaml", confirm_single_use=True)
 """
 
+from importlib.metadata import version
+
 from .analyze import run_analysis
 from .common import run_noise_floor
 from .confirm import run_confirm, run_final_test
@@ -18,6 +20,6 @@ from .focus import run_focus
 from .protocol import Protocol, load_protocol
 from .task import Task
 
-__version__ = "0.1.0"
+__version__ = version("hpo-orchestrator")  # single source: pyproject.toml
 __all__ = ["Task", "Protocol", "load_protocol", "run_noise_floor", "run_explore", "run_focus", "run_confirm",
            "run_final_test", "run_analysis"]

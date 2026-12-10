@@ -130,3 +130,12 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pytest tests -q
 .venv\Scripts\python.exe -m ruff check hpo_orchestrator tests examples
 ```
+
+To release: set `version` in `pyproject.toml` (the only place it is written; `hpo_orchestrator.__version__`
+reads it from the installed package), add a section at the top of `NEWS.md`, update the pinned tag in the
+README install line, commit, then tag and push:
+
+```
+git tag -a vX.Y.Z -m "hpo-orchestrator X.Y.Z"
+git push origin vX.Y.Z
+```

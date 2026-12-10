@@ -24,8 +24,10 @@ that into the stage report and stops.
 Python 3.10 or newer.
 
 ```
-pip install "git+https://github.com/IcaroBernardes/hpo_orchestrator.git"
+pip install "git+https://github.com/IcaroBernardes/hpo_orchestrator.git@v0.1.0"
 ```
+
+Drop `@v0.1.0` to get the latest development version. What changed in each release is in [NEWS.md](NEWS.md).
 
 Optional extras, added in brackets (for example `"hpo-orchestrator[terminator] @ git+https://github.com/IcaroBernardes/hpo_orchestrator.git"`):
 
