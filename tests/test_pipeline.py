@@ -16,7 +16,7 @@ from hpo_orchestrator.objective import valid_trials
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_explore_ranks_lr_first_and_dropout_irrelevant(tmp_path, seed):
     # Over several sampler/fold seeds, not one that happens to pass. Settling before the round cap is a
-    # calibration property (README "Calibration"), not asserted here.
+    # calibration property (docs/GUIDE.md "Calibration"), not asserted here.
     path = write_protocol(tmp_path, "synthetic_protocol.yaml", {"explore.seed": seed, "folds.seed": seed})
     hpo.run_noise_floor(path)
     report = hpo.run_explore(path)
@@ -144,7 +144,7 @@ def test_explore_widens_range_that_excludes_optimum(tmp_path):
         hpo.run_noise_floor(path)
         changes = [c for r in hpo.run_explore(path)["rounds"] for c in r["changes"]]
         widened[seed] = any(c.startswith("widen lr low") for c in changes)
-    assert sum(widened.values()) >= 2, widened  # most seeds within 3 rounds; 6 of 6 in the README sweep
+    assert sum(widened.values()) >= 2, widened  # most seeds within 3 rounds; 6 of 6 in the docs/GUIDE.md sweep
 
 
 def test_explore_carries_trials_over_when_only_a_choice_is_dropped(tmp_path):
