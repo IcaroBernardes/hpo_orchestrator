@@ -186,6 +186,9 @@ def test_focus_recommends_explore_when_best_is_at_explore_bound(tmp_path):
     (protocol.run_dir / "focus_space.yaml").write_text(yaml.safe_dump(fs), encoding="utf-8")
     st = hpo.run_focus(path)["variants"]["variant=A"]
     assert st["recommendation"].startswith("return to Explore")
+    with pytest.raises(RuntimeError, match="Focus recommended going back"):
+        hpo.run_confirm(path)
+    assert not (protocol.run_dir / "chosen_config.json").exists()
 
 
 def test_sklearn_example_runs_explore_unchanged(tmp_path):
@@ -283,3 +286,27 @@ def test_package_source_has_no_domain_words():
 def test_noise_floor_is_positive_and_finite(synthetic_run):
     nf = json.loads((synthetic_run["protocol"].run_dir / "noise_floor_report.json").read_text())
     assert all(math.isfinite(v) and v > 0 for v in nf["noise"].values())
+
+
+def test_saved_folds_refused_when_task_groups_change(tmp_path, monkeypatch):
+    from examples.synthetic_task import SyntheticTask
+    from hpo_orchestrator.folds import ensure_folds
+
+    task, path = SyntheticTask(), tmp_path / "folds.json"
+    ensure_folds(task, path, 5, seed=0)
+    assert ensure_folds(task, path, 5, seed=0)  # unchanged groups: reused as saved
+    monkeypatch.setattr(SyntheticTask, "groups", lambda self: {i: i // 10 for i in range(self.n)})
+    with pytest.raises(RuntimeError, match="groups changed"):
+        ensure_folds(task, path, 5, seed=0)
+
+
+def test_test_use_counts_across_protocol_versions(tmp_path):
+    config = {"config": {"lr": 1.0e-3, "weight_decay": 1.0e-4, "dropout": 0.1, "variant": "A"}}
+    path = write_protocol(tmp_path, "synthetic_protocol.yaml")
+    (hpo.load_protocol(path).run_dir / "chosen_config.json").write_text(json.dumps(config), encoding="utf-8")
+    hpo.run_final_test(path, confirm_single_use=True)
+    path = write_protocol(tmp_path, "synthetic_protocol.yaml", {"protocol_version": 2})
+    (hpo.load_protocol(path).run_dir / "chosen_config.json").write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(PermissionError, match="already used"):
+        hpo.run_final_test(path, confirm_single_use=True)
+    assert hpo.run_final_test(path, confirm_single_use=True, allow_repeat=True)["repeat_use"]

@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
             run_analysis(args.config, args.study)
         else:
             print(run_final_test(args.config, args.confirm_single_use, args.allow_repeat))
-    except (RuntimeError, PermissionError, ValueError) as exc:
+    except (RuntimeError, PermissionError, ValueError, FileNotFoundError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     return 0

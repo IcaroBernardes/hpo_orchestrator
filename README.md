@@ -102,7 +102,7 @@ recommendations for your project. No tuning value has a default in code.
   The lock lives in `<output_dir>/<project>.db`, so a protocol that also changes `output_dir` or `project`
   starts a fresh database and is not checked against the old one.
 - **Saved folds.** Built once (group-aware, optionally stratified) and reused by every stage. A Task whose IDs
-  changed is refused rather than re-split.
+  changed is refused rather than re-split, and so is a Task whose current groups the saved folds would split.
 - **One search space per study.** Every widening, dropped choice or narrowing starts a new study. When an
   Explore round only drops choices, the earlier trials with surviving choices are copied into the new study
   (marked `carried_from`): the numeric ranges are unchanged, so importances are still computed over trials
@@ -114,8 +114,10 @@ recommendations for your project. No tuning value has a default in code.
 - **Early-pruned trials never count.** Focus follows the WilcoxonPruner docs and returns a pruned trial's
   partial mean, so the trial is stored as COMPLETE. It is marked `pruned_early=True` and excluded from every
   top-trial statistic, plateau check, Confirm candidate list, and from the pruner's own reference trial.
-- **Single-use test.** `test` needs `--confirm-single-use`, appends to a ledger, and refuses a second use of
-  the same protocol version unless `--allow-repeat` is passed (recorded as a repeat use). No command runs all
+- **Confirm follows Focus.** Confirm refuses to run when Focus recommended going back (to Explore) for any
+  variant, or when Focus hasn't finished.
+- **Single-use test.** `test` needs `--confirm-single-use`, appends to a ledger, and refuses any further use of
+  the project's test set, under any protocol version, unless `--allow-repeat` is passed (recorded as a repeat use). No command runs all
   stages, and nothing ever chains into `test`.
 
 ## Outputs
@@ -162,7 +164,8 @@ Checked on 2026-12-09 against Optuna 5.1.0, using the synthetic Task over sample
 - fANOVA (the global importance view) can credit a parameter with no effect when, in a small sample, it
   happens to correlate with an important one. The rules use the top-quantile (PED-ANOVA) view.
 - The OptunaHub terminator is optional and was not exercised here: it downloads code from OptunaHub at
-  run time, and its `Terminator` interface is assumed from core Optuna's, not verified.
+  run time. Its package page (checked 2026-12-09) documents `Terminator().should_terminate(study)`, the call
+  used here.
 
 ## Development
 

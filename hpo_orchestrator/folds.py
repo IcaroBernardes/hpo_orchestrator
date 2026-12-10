@@ -51,6 +51,8 @@ def assign_folds(ids: list[Hashable], n_folds: int, seed: int,
 def ensure_folds(task: Task, path: Path, n_folds: int, seed: int) -> dict[Hashable, int]:
     """Load the saved fold file, or create it on first use. Refuses if the Task's IDs changed."""
     ids = list(task.development_ids())
+    if len(set(ids)) != len(ids):  # also checked by assign_folds, but a saved file compares sets only
+        raise ValueError("development IDs must be unique")
     if path.exists():
         saved = json.loads(path.read_text(encoding="utf-8"))
         folds = {i: f for i, f in saved["assignment"]}
@@ -58,6 +60,17 @@ def ensure_folds(task: Task, path: Path, n_folds: int, seed: int) -> dict[Hashab
             raise RuntimeError(f"{path} was built for a different set of development IDs; folds are never re-split")
         if saved["n_folds"] != n_folds:
             raise RuntimeError(f"{path} has {saved['n_folds']} folds, the protocol asks for {n_folds}")
+        groups = task.groups()
+        if groups:
+            fold_of: dict[Hashable, set[int]] = defaultdict(set)
+            for i in ids:
+                fold_of[groups[i]].add(folds[i])
+            split_groups = [g for g, fs in fold_of.items() if len(fs) > 1]
+            if split_groups:
+                raise RuntimeError(f"{path} splits {len(split_groups)} of the Task's current groups across folds "
+                                   f"(for example {split_groups[:3]}): the groups changed after the folds were saved, "
+                                   "which would leak between training and validation. Folds are never re-split: "
+                                   "point folds.path at a new file under a higher protocol_version.")
         return folds
     groups, strata = task.groups(), task.strata()
     folds = assign_folds(ids, n_folds, seed, dict(groups) if groups else None, dict(strata) if strata else None)

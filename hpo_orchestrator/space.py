@@ -27,7 +27,7 @@ def validate_space(space: dict[str, dict], known: tuple[str, ...] = ()) -> None:
         raise ValueError("search space is empty")
     seen: list[str] = list(known)
     for name, spec in space.items():
-        kind = spec.get("type")
+        kind = spec.get("type") if isinstance(spec, dict) else None
         if kind not in _KEYS:
             raise ValueError(f"{name}: type must be float, int or categorical")
         extra = set(spec) - _KEYS[kind]
@@ -86,6 +86,10 @@ def check_complete(space: dict[str, dict], config: dict[str, Any], what: str) ->
     for name, spec in space.items():
         if is_active(spec, config) and name not in config:
             raise ValueError(f"{what}: missing value for {name}")
+        value = config.get(name)
+        is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if name in config and spec["type"] in NUMERIC and not is_number:
+            raise ValueError(f"{what}: {name} must be a number (in YAML write 1.0e-3, not 1e-3)")
 
 
 def _t(spec: dict, x: float) -> float:

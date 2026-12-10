@@ -72,6 +72,14 @@ def run_confirm(config: str | Path | Protocol) -> dict:
     protocol, task, folds = context(config)
     co, n_folds = protocol["confirm"], protocol["folds"]["n_folds"]
     fv = load_focus_space(protocol)["focus_version"]
+    focus_report = read_json(protocol.run_dir / f"focus_f{fv}_report.json")
+    if focus_report is None:
+        raise RuntimeError(f"no Focus report for focus version {fv}: run focus first and let it finish")
+    sent_back = {lab: st["recommendation"] for lab, st in focus_report["variants"].items() if st.get("recommendation")}
+    if sent_back:
+        raise RuntimeError(f"Focus recommended going back for {sent_back}; Confirm would only confirm a configuration "
+                           "from a region Focus judged incomplete. Follow the recommendation, then run Focus again "
+                           "under a higher focus_version.")
     state_path = protocol.run_dir / f"confirm_f{fv}_state.json"
     # Candidates are frozen at the first confirm run of this focus version, so re-running Focus under the same
     # version can't change what is being confirmed; a new focus version gets its own Confirm.
@@ -167,11 +175,13 @@ def run_final_test(config: str | Path | Protocol, confirm_single_use: bool = Fal
     ledger = protocol.resolve(protocol["test"]["ledger"])
     entries = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()] \
         if ledger.exists() else []
-    prior = [e for e in entries if e["project"] == protocol.project and e["protocol_version"] == protocol.version
-             and e.get("status", "started") == "started"]
+    # Any earlier use counts, under any protocol version: bumping the version must not reset the test set.
+    prior = [e for e in entries if e["project"] == protocol.project and e.get("status", "started") == "started"]
     if prior and not allow_repeat:
-        raise PermissionError(f"the test set was already used for protocol v{protocol.version} on {prior[0]['date']}. "
-                              "Pass --allow-repeat to evaluate again; the ledger will record it as a repeat use.")
+        versions = sorted({e["protocol_version"] for e in prior})
+        raise PermissionError(f"the test set of project {protocol.project!r} was already used ({len(prior)} time(s), "
+                              f"protocol version(s) {versions}, first on {prior[0]['date']}). Pass --allow-repeat to "
+                              "evaluate again; the ledger will record it as a repeat use.")
 
     def append(record: dict) -> None:
         ledger.parent.mkdir(parents=True, exist_ok=True)

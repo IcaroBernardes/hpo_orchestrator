@@ -32,7 +32,11 @@ def evaluate_config(task: Task, params: dict, folds: dict[Hashable, int], n_fold
     out = {}
     for _, s, f in instances(len(seeds), n_folds):
         train, val = split(folds, f)
-        out[(seeds[s], f)] = split_score(task.evaluate(dict(params), train, val, seeds[s], dict(fidelity)))[0]
+        score = split_score(task.evaluate(dict(params), train, val, seeds[s], dict(fidelity)))[0]
+        if not math.isfinite(score):  # would silently poison the noise floor or the Confirm ranking
+            raise RuntimeError(f"the Task returned {score}, not a finite score, for {params} (seed {seeds[s]}, "
+                               f"fold {f}); fix the Task before running this stage")
+        out[(seeds[s], f)] = score
     return out
 
 

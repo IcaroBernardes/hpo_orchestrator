@@ -71,6 +71,8 @@ def validate(data: dict) -> None:
     if overlap:
         raise ValueError(f"confirm seeds must not be used in focus: {sorted(overlap)}")
     for rule in co["simplicity_order"]:
+        if not isinstance(rule, dict):
+            raise ValueError(f"confirm.simplicity_order: each entry is {{param, simpler|order}}, got {rule!r}")
         if rule.get("param") not in space:
             raise ValueError(f"confirm.simplicity_order: unknown parameter {rule.get('param')!r}")
         if not (rule.get("simpler") in ("lower", "higher") or isinstance(rule.get("order"), list)):

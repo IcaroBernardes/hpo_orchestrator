@@ -79,7 +79,12 @@ def load_task(spec: str, kwargs: dict[str, Any] | None = None) -> Task:
     cwd = str(Path.cwd())
     if cwd not in sys.path:  # same lookup as `python -m`, also when run via the console script
         sys.path.insert(0, cwd)
-    cls = getattr(importlib.import_module(module_name), class_name)
+    try:
+        cls = getattr(importlib.import_module(module_name), class_name)
+    except ModuleNotFoundError as exc:
+        raise ValueError(f"task {spec!r}: module not found ({exc}); run from the project folder or install it") from exc
+    except AttributeError as exc:
+        raise ValueError(f"task {spec!r}: module {module_name!r} has no class {class_name!r}") from exc
     task = cls(**(kwargs or {}))
     if not isinstance(task, Task):
         raise TypeError(f"{spec} must subclass hpo_orchestrator.Task")
