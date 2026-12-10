@@ -1,5 +1,7 @@
 # hpo-orchestrator
 
+[![PyPI](https://img.shields.io/pypi/v/hpo-orchestrator)](https://pypi.org/project/hpo-orchestrator/)
+
 A Python package that tunes the hyperparameters of a machine-learning model in a way you can defend
 afterwards. It runs on [Optuna](https://optuna.org) and works with any project: you write one small `Task`
 class that trains your model on the sample IDs it is given and returns a score.
