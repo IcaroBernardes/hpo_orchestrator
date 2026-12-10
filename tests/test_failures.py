@@ -278,6 +278,36 @@ def test_nan_and_inf_trials_fail_and_never_rank(tmp_path, monkeypatch):
     assert all(t.params["lr"] > 0.05 or t.params["lr"] < 1.0e-5 for t in failed)
     assert all(math.isfinite(t.value) for t in done)
     assert report["rounds"][-1]["n_valid_trials"] == len(done)
+    # failures were replaced: the round still holds its full size, and the report counts them
+    assert len(done) == protocol["explore"]["trials_per_round"]
+    assert report["rounds"][-1]["n_failed"] == len(failed)
+    summary = (protocol.run_dir / "explore_summary.md").read_text(encoding="utf-8")
+    assert f"{len(failed)} failed" in summary
+
+
+def test_focus_round_replaces_failed_trials_and_reports_them(tmp_path, monkeypatch):
+    path = tiny(tmp_path, {"focus.max_rounds": 1, "focus.use_pruner": False})
+    _setup_noise(path)
+    protocol = hpo.load_protocol(path)
+    write_focus_space(protocol, {**FOCUS_SPACE, "tuned": {"lr": {"type": "float", "low": 1.0e-4, "high": 1.0,
+                                                                  "log": True}}})
+    monkeypatch.setattr(SyntheticTask, "evaluate", _bad_where(0.05, 0.0))
+    rd = hpo.run_focus(path)["variants"]["variant=A"]["rounds"][-1]
+    assert rd["n_failed"] > 0, "about a quarter of the log range lies above 0.05"
+    assert rd["n_valid"] == protocol["focus"]["trials_per_round"]
+
+
+def test_a_changed_fold_seed_is_refused_after_a_version_bump(tmp_path, capsys):
+    from hpo_orchestrator.__main__ import main
+
+    path = tiny(tmp_path)
+    hpo.run_noise_floor(path)
+    fold_file = hpo.load_protocol(path).resolve(hpo.load_protocol(path)["folds"]["path"])
+    before = fold_file.read_bytes()
+    bumped = tiny(tmp_path, {"protocol_version": 2, "folds.seed": 7})
+    assert main(["noise-floor", "--config", str(bumped)]) == 2
+    assert "folds.seed" in capsys.readouterr().err
+    assert fold_file.read_bytes() == before  # refused, never re-split
 
 
 def test_failed_trials_do_not_shrink_a_round():
@@ -300,6 +330,30 @@ def test_a_task_that_always_fails_stops_at_the_failure_cap():
     study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
     n_failed = run_round(study, lambda t: t.suggest_float("x", 0, 1) * float("nan"), target=4, max_failures=4)
     assert n_failed == len(study.trials) == 4
+
+
+def test_a_failing_queued_configuration_is_not_retried():
+    from hpo_orchestrator.objective import run_round
+
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+    study.enqueue_trial({"x": 2.9})
+    n_failed = run_round(study, lambda t: float("nan") if t.suggest_float("x", 0, 3) > 2.5 else 0.0,
+                         target=3, max_failures=10)
+    fixed = [t for t in study.trials if "fixed_params" in t.system_attrs]
+    assert len(fixed) == 1 and fixed[0].state == optuna.trial.TrialState.FAIL
+    assert sum(t.state == optuna.trial.TrialState.COMPLETE for t in study.trials) == 3
+    assert n_failed >= 1
+
+
+def test_a_full_round_runs_nothing_and_a_crashed_trial_is_not_counted():
+    from hpo_orchestrator.objective import run_round
+
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+    run_round(study, lambda t: t.suggest_float("x", 0, 1), target=3, max_failures=3)
+    study.ask()  # left RUNNING, as a crash would leave it
+    assert run_round(study, lambda t: t.suggest_float("x", 0, 1), target=3, max_failures=3) == 0
+    assert len(study.trials) == 4
+    assert study.trials[-1].state == optuna.trial.TrialState.FAIL
 
 
 def test_focus_never_picks_a_nan_or_inf_trial(tmp_path, monkeypatch):

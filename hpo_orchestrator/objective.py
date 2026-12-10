@@ -86,7 +86,10 @@ def run_round(study: optuna.Study, objective, target: int, max_failures: int) ->
     state = optuna.trial.TrialState
     for t in study.get_trials(deepcopy=False, states=(state.RUNNING,)):
         study.tell(t.number, state=state.FAIL)
-    failed = 0
+    def n_fail() -> int:
+        return sum(t.state == state.FAIL for t in study.get_trials(deepcopy=False))
+
+    failed, before = 0, n_fail()  # counted as a difference: a queued trial exists before it runs
     while failed < max_failures:
         trials = study.get_trials(deepcopy=False)
         sampled = sum(t.state == state.COMPLETE and "fixed_params" not in t.system_attrs for t in trials)
@@ -94,7 +97,7 @@ def run_round(study: optuna.Study, objective, target: int, max_failures: int) ->
         if not need:
             break
         study.optimize(objective, n_trials=need)
-        failed += sum(t.state == state.FAIL for t in study.get_trials(deepcopy=False)[len(trials):])
+        failed = n_fail() - before
     return failed
 
 
