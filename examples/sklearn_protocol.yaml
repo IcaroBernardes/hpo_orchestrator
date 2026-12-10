@@ -18,7 +18,7 @@ noise_floor:
 
 search_space:
   learning_rate: {type: float, low: 1.0e-3, high: 0.5, log: true, bounds: [1.0e-5, 1.0]}
-  max_leaf_nodes: {type: int, low: 4, high: 64, log: true, bounds: [2, 256]}
+  max_leaf_nodes: {type: int, low: 2, high: 64, log: true, bounds: [2, 256]}
   min_samples_leaf: {type: int, low: 5, high: 80, bounds: [1, 200]}
   l2_regularization: {type: float, low: 1.0e-4, high: 10.0, log: true}
 

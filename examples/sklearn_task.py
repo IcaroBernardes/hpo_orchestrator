@@ -2,7 +2,8 @@
 
 Every fifth row is held out as the test set. Thirty development rows are duplicated under new IDs,
 sharing a group key with their original, so group-aware folds must keep each pair together.
-scikit-learn is an example-only dependency.
+Each split looks at a random 80% of the features, so the seed changes the score and the noise floor is real
+(``max_features`` needs scikit-learn 1.4 or newer).
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ class DiabetesTask(Task):
         return make_pipeline(StandardScaler(), HistGradientBoostingRegressor(
             learning_rate=params["learning_rate"], max_leaf_nodes=params["max_leaf_nodes"],
             min_samples_leaf=params["min_samples_leaf"], l2_regularization=params["l2_regularization"],
-            max_iter=max_iter, random_state=seed))
+            max_iter=max_iter, max_features=0.8, random_state=seed))
 
     def _xy(self, ids):
         return np.array([self.X[i] for i in ids]), np.array([self.y[i] for i in ids])
