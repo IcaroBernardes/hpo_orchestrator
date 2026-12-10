@@ -1,3 +1,10 @@
+# hpo-orchestrator 0.1.1 (2026-12-10)
+
+First release on PyPI: `pip install hpo-orchestrator`. No change in behaviour from 0.1.0.
+
+- Released under the MIT license.
+- Package metadata (author, links, keywords) and README links that work on PyPI.
+
 # hpo-orchestrator 0.1.0 (2026-12-10)
 
 First release.

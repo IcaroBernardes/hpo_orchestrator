@@ -24,12 +24,13 @@ that into the stage report and stops.
 Python 3.10 or newer.
 
 ```
-pip install "git+https://github.com/IcaroBernardes/hpo_orchestrator.git@v0.1.0"
+pip install hpo-orchestrator
 ```
 
-Drop `@v0.1.0` to get the latest development version. What changed in each release is in [NEWS.md](https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/NEWS.md).
+For the latest development version: `pip install "git+https://github.com/IcaroBernardes/hpo_orchestrator.git"`.
+What changed in each release is in [NEWS.md](https://github.com/IcaroBernardes/hpo_orchestrator/blob/master/NEWS.md).
 
-Optional extras, added in brackets (for example `"hpo-orchestrator[terminator] @ git+https://github.com/IcaroBernardes/hpo_orchestrator.git"`):
+Optional extras, added in brackets (for example `pip install "hpo-orchestrator[terminator]"`):
 
 - `auto`: AutoSampler for Focus (pulls in torch);
 - `terminator`: OptunaHub terminator as an extra stop signal in Focus;

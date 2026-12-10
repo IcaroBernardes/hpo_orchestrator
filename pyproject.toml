@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hpo-orchestrator"
-version = "0.1.0"
+version = "0.1.1"
 description = "Three-stage, pre-registered hyperparameter tuning on Optuna for any project that implements a Task"
 readme = "README.md"
 requires-python = ">=3.10"
