@@ -265,7 +265,7 @@ def test_queued_configurations_do_not_shrink_a_round():
     study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
     study.enqueue_trial({"x": 0.1})
     study.enqueue_trial({"x": 0.2})
-    run_round(study, lambda t: t.suggest_float("x", 0, 1), target=5)
+    run_round(study, lambda t: t.suggest_float("x", 0, 1), target=5, max_failures=5)
     assert len(study.trials) == 7
 
 

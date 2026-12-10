@@ -204,13 +204,14 @@ def run_explore(config: str | Path | Protocol) -> dict:
         objective = make_objective(task, folds, protocol["folds"]["n_folds"], space, {}, ex["trial_seeds"],
                                    ex["fidelity"], 0.0, protocol.maximize, prune=False)
         carried = sum("carried_from" in t.user_attrs for t in study.get_trials(deepcopy=False))
-        run_round(study, objective, carried + (r - seg + 1) * ex["trials_per_round"])
+        n_failed = run_round(study, objective, carried + (r - seg + 1) * ex["trials_per_round"],
+                             ex["trials_per_round"])
         trials = valid_trials(study.get_trials(deepcopy=False))
         if len(trials) < 2:
             raise RuntimeError(f"{name}: fewer than two valid trials (the rest failed); check the Task")
         ev = _evaluate_round(protocol, trials, space, st["rounds"][-1] if st["rounds"] else None, noise, name)
         ev.update(round=r, study=name, n_valid_trials=len(trials), last_trial=max(t.number for t in trials),
-                  n_carried=carried, changes=[])
+                  n_carried=carried, n_failed=n_failed, changes=[])
         st["streak"] = st["streak"] + 1 if ev["all_hold"] else 0
         log.info("explore round %d: %s", r, {k: v["holds"] for k, v in ev["rules"].items()})
         if st["streak"] >= 2:
@@ -252,7 +253,8 @@ def _finish(protocol: Protocol, st: dict, study: optuna.Study, trials: list, spa
     md = ["# Explore", "", f"**Stopped:** {st['stop_reason']}.", "",
           f"Rounds run: {len(st['rounds'])}; final study `{ev['study']}` with {ev['n_valid_trials']} valid trials.", ""]
     for rd in st["rounds"]:
-        md += [f"## Round {rd['round']} ({rd['study']}, {rd['n_valid_trials']} trials)", ""]
+        md += [f"## Round {rd['round']} ({rd['study']}, {rd['n_valid_trials']} trials, "
+               f"{rd.get('n_failed', 0)} failed)", ""]
         md += rules_table(rd["rules"])
         md += [""] + ([f"- Change: {c}" for c in rd["changes"]] or ["- No change to the search space."]) + [""]
     md += ["## Parameters by importance", "",

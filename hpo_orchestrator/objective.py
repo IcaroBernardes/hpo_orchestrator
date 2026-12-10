@@ -75,20 +75,27 @@ def make_objective(task: Task, folds: dict[Hashable, int], n_folds: int, space: 
     return objective
 
 
-def run_round(study: optuna.Study, objective, target: int) -> None:
-    """Run trials until ``study`` holds ``target`` sampled, completed trials.
+def run_round(study: optuna.Study, objective, target: int, max_failures: int) -> int:
+    """Run trials until ``study`` holds ``target`` sampled, completed trials; return how many failed.
 
     Trials left RUNNING by a crash are marked FAIL first. Queued (enqueued) configurations run first and
-    don't count toward ``target``, so every round gets its full number of newly sampled trials.
+    don't count toward ``target``, so every round gets its full number of newly sampled trials. Failed
+    trials are replaced, until this call has seen ``max_failures`` of them: then the round stops short,
+    so a Task that always fails cannot loop forever.
     """
     state = optuna.trial.TrialState
     for t in study.get_trials(deepcopy=False, states=(state.RUNNING,)):
         study.tell(t.number, state=state.FAIL)
-    trials = study.get_trials(deepcopy=False)
-    sampled = sum(t.state == state.COMPLETE and "fixed_params" not in t.system_attrs for t in trials)
-    waiting = sum(t.state == state.WAITING for t in trials)
-    if target - sampled > 0 or waiting:
-        study.optimize(objective, n_trials=max(target - sampled, 0) + waiting)
+    failed = 0
+    while failed < max_failures:
+        trials = study.get_trials(deepcopy=False)
+        sampled = sum(t.state == state.COMPLETE and "fixed_params" not in t.system_attrs for t in trials)
+        need = max(target - sampled, 0) + sum(t.state == state.WAITING for t in trials)
+        if not need:
+            break
+        study.optimize(objective, n_trials=need)
+        failed += sum(t.state == state.FAIL for t in study.get_trials(deepcopy=False)[len(trials):])
+    return failed
 
 
 class _ValidBestView:

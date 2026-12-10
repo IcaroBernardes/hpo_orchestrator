@@ -89,9 +89,10 @@ def _run_variant(protocol: Protocol, task, folds, fs: dict, combo: dict, noise: 
                                                   storage=protocol.storage).get_trials(deepcopy=False))
             for t in an.top_trials(prev, 1.0, maximize)[: fo["top_k"]]:
                 study.enqueue_trial({p: t.params[p] for p in space if p in t.params}, skip_if_exists=True)
-        run_round(study, make_objective(task, folds, protocol["folds"]["n_folds"], space, fixed, fo["trial_seeds"],
-                                        {}, fo["lambda_std"], maximize, fo["use_pruner"]),
-                  (r - seg + 1) * fo["trials_per_round"])
+        n_failed = run_round(study, make_objective(task, folds, protocol["folds"]["n_folds"], space, fixed,
+                                                   fo["trial_seeds"], {}, fo["lambda_std"], maximize,
+                                                   fo["use_pruner"]),
+                             (r - seg + 1) * fo["trials_per_round"], fo["trials_per_round"])
         all_trials = study.get_trials(deepcopy=False)
         trials = valid_trials(all_trials)
         if not trials:
@@ -137,7 +138,7 @@ def _run_variant(protocol: Protocol, task, folds, fs: dict, combo: dict, noise: 
                 contradiction = rho
         n_pruned = sum(t.user_attrs.get("pruned_early", False) for t in all_trials)
         ev = {"round": r, "segment": seg, "study": name, "n_trials": len(all_trials), "n_valid": len(trials),
-              "n_pruned_early": n_pruned, "top_k_median": med, "best_value": best.value,
+              "n_pruned_early": n_pruned, "n_failed": n_failed, "top_k_median": med, "best_value": best.value,
               "best_config": best.user_attrs["config"], "rules": rules, "changes": []}
         if far:
             st.update(done=True, stop_reason=f"best value at the edge of Explore's range for {far}",
@@ -196,7 +197,7 @@ def run_focus(config: str | Path | Protocol) -> dict:
         md += [f"Best objective {fmt(last['best_value'])} with {fmt(last['best_config'])}.", ""]
         for rd in st["rounds"]:
             md += [f"### Round {rd['round']} ({rd['study']}: {rd['n_valid']} valid, "
-                   f"{rd['n_pruned_early']} pruned early)", ""]
+                   f"{rd['n_pruned_early']} pruned early, {rd.get('n_failed', 0)} failed)", ""]
             md += rules_table(rd["rules"]) + [""] + [f"- Change: {c}" for c in rd["changes"]] + [""]
     write_report(protocol.run_dir, f"focus_f{fs['focus_version']}", data, md)
     return data

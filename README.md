@@ -102,7 +102,11 @@ recommendations for your project. No tuning value has a default in code.
   The lock lives in `<output_dir>/<project>.db`, so a protocol that also changes `output_dir` or `project`
   starts a fresh database and is not checked against the old one.
 - **Saved folds.** Built once (group-aware, optionally stratified) and reused by every stage. A Task whose IDs
-  changed is refused rather than re-split, and so is a Task whose current groups the saved folds would split.
+  changed is refused rather than re-split, and so is a Task whose current groups the saved folds would split,
+  or a protocol whose `folds.n_folds` or `folds.seed` differs from the saved file.
+- **Failed trials are replaced.** A trial whose score is NaN or infinite is refilled so the round keeps its
+  size, until a round has seen as many failures as its `trials_per_round`; then it stops short. Each round's
+  report records `n_failed`.
 - **One search space per study.** Every widening, dropped choice or narrowing starts a new study. When an
   Explore round only drops choices, the earlier trials with surviving choices are copied into the new study
   (marked `carried_from`): the numeric ranges are unchanged, so importances are still computed over trials

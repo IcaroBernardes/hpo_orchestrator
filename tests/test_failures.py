@@ -213,13 +213,20 @@ def test_saved_folds_refused_when_n_folds_changes(tmp_path):
         ensure_folds(task, path, 3, seed=0)
 
 
-@pytest.mark.xfail(strict=True, reason="design choice: ensure_folds ignores folds.seed once the fold file exists, "
-                                       "so a changed seed silently reuses the old split (n_folds is checked)")
 def test_saved_folds_refused_when_seed_changes(tmp_path):
     task, path = SyntheticTask(n_samples=40), tmp_path / "folds.json"
     ensure_folds(task, path, 5, seed=0)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="split with folds.seed 0, the protocol now says 1"):
         ensure_folds(task, path, 5, seed=1)
+
+
+def test_fold_file_without_a_seed_is_still_accepted(tmp_path):
+    task, path = SyntheticTask(n_samples=40), tmp_path / "folds.json"
+    first = ensure_folds(task, path, 5, seed=0)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    del saved["seed"]
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    assert ensure_folds(task, path, 5, seed=1) == first
 
 
 def test_duplicate_ids_refused_with_and_without_saved_folds(tmp_path, monkeypatch):
@@ -273,9 +280,6 @@ def test_nan_and_inf_trials_fail_and_never_rank(tmp_path, monkeypatch):
     assert report["rounds"][-1]["n_valid_trials"] == len(done)
 
 
-@pytest.mark.xfail(strict=True, reason="design choice: run_round's docstring promises `target` completed trials, but "
-                                       "study.optimize runs a fixed count, so failed trials shrink the round (a resume "
-                                       "tops it up); refilling needs a cap on retries for a Task that always fails")
 def test_failed_trials_do_not_shrink_a_round():
     from hpo_orchestrator.objective import run_round
 
@@ -285,8 +289,17 @@ def test_failed_trials_do_not_shrink_a_round():
         x = trial.suggest_float("x", 0, 1)
         return float("nan") if x > 0.5 else x
 
-    run_round(study, objective, target=10)
+    n_failed = run_round(study, objective, target=10, max_failures=100)  # about half fail: cap far away
     assert sum(t.state == optuna.trial.TrialState.COMPLETE for t in study.trials) == 10
+    assert n_failed == sum(t.state == optuna.trial.TrialState.FAIL for t in study.trials) > 0
+
+
+def test_a_task_that_always_fails_stops_at_the_failure_cap():
+    from hpo_orchestrator.objective import run_round
+
+    study = optuna.create_study(sampler=optuna.samplers.RandomSampler(seed=0))
+    n_failed = run_round(study, lambda t: t.suggest_float("x", 0, 1) * float("nan"), target=4, max_failures=4)
+    assert n_failed == len(study.trials) == 4
 
 
 def test_focus_never_picks_a_nan_or_inf_trial(tmp_path, monkeypatch):

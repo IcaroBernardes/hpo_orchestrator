@@ -60,6 +60,9 @@ def ensure_folds(task: Task, path: Path, n_folds: int, seed: int) -> dict[Hashab
             raise RuntimeError(f"{path} was built for a different set of development IDs; folds are never re-split")
         if saved["n_folds"] != n_folds:
             raise RuntimeError(f"{path} has {saved['n_folds']} folds, the protocol asks for {n_folds}")
+        if "seed" in saved and saved["seed"] != seed:  # files without a seed predate the check: accepted
+            raise RuntimeError(f"{path} was split with folds.seed {saved['seed']}, the protocol now says {seed}. "
+                               "Folds are never re-split: restore the old seed, or point folds.path at a new file.")
         groups = task.groups()
         if groups:
             fold_of: dict[Hashable, set[int]] = defaultdict(set)
